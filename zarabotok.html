@@ -228,9 +228,69 @@ async function recognizeScreenshot(file){
 function resetForm(){editingId=null;$('entryForm').reset();$('date').value=today();$('formTitle').textContent='Добавить заявку';$('saveBtn').textContent='Добавить в список';$('cancelBtn').hidden=true}
 function editRecord(id){const r=records.find(x=>x.id===id);if(!r)return;editingId=id;$('date').value=r.date;$('order').value=r.order;$('amount').value=r.amount;$('formTitle').textContent='Изменить заявку';$('saveBtn').textContent='Сохранить изменения';$('cancelBtn').hidden=false;window.scrollTo({top:0,behavior:'smooth'})}
 function deleteRecord(id){if(!confirm('Удалить эту заявку?'))return;records=records.filter(r=>r.id!==id);persist();if(editingId===id)resetForm();render()}
-$('entryForm').addEventListener('submit',e=>{e.preventDefault();const amount=Number($('amount').value);if(!Number.isFinite(amount)||amount<=0){alert('Введите сумму больше нуля.');$('amount').focus();return}const data={date:$('date').value,order:$('order').value.trim(),amount};if(!data.date||!data.order)return;const normalizedOrder=data.order.toLocaleUpperCase('ru-RU');const duplicate=records.some(r=>r.id!==editingId&&String(r.order||'').trim().toLocaleUpperCase('ru-RU')===normalizedOrder);if(duplicate){alert('Заявка с таким номером уже существует. Проверь номер заявки.');$('order').focus();return}if(editingId){records=records.map(r=>r.id===editingId?{...r,...data}:r)}else{records.push({id:String(Date.now())+Math.random().toString(16).slice(2),...data,created:Date.now()})}persist();resetForm();render();if(screenshotQueue.length){processNextScreenshot()}});
+$('entryForm').addEventListener('submit',e=>{
+  e.preventDefault();
+  const amount=Number($('amount').value);
+  if(!Number.isFinite(amount)||amount<=0){alert('Введите сумму больше нуля.');$('amount').focus();return}
+  const data={date:$('date').value,order:$('order').value.trim(),amount};
+  if(!data.date||!data.order)return;
+  const normalizedOrder=data.order.toLocaleUpperCase('ru-RU');
+  const duplicate=records.some(r=>r.id!==editingId&&String(r.order||'').trim().toLocaleUpperCase('ru-RU')===normalizedOrder);
+  if(duplicate){
+    if(screenshotInProgress){
+      resetForm();
+      $('ocrStatus').textContent=`Заявка № ${data.order} уже существует. Повторный скриншот пропущен.`;
+      render();
+      processNextScreenshot();
+      return;
+    }
+    alert('Заявка с таким номером уже существует. Проверь номер заявки.');
+    $('order').focus();
+    return;
+  }
+  if(editingId){records=records.map(r=>r.id===editingId?{...r,...data}:r)}
+  else{records.push({id:String(Date.now())+Math.random().toString(16).slice(2),...data,created:Date.now()})}
+  persist();
+  resetForm();
+  render();
+  if(screenshotInProgress)processNextScreenshot();
+});
 
-function processNextScreenshot(){if(!screenshotQueue.length){$('ocrStatus').textContent='Все выбранные скриншоты обработаны.';return}const file=screenshotQueue.shift();$('ocrStatus').textContent=`Осталось скриншотов в очереди: ${screenshotQueue.length+1}. Обрабатываю: ${file.name}`;recognizeScreenshot(file).then(()=>{if(screenshotQueue.length){$('ocrStatus').textContent+='\\nПосле сохранения этой заявки автоматически откроется следующий скриншот.'}})}$('screenshotInput').addEventListener('change',e=>{const files=Array.from(e.target.files||[]);if(!files.length)return;screenshotQueue=files.slice(1);e.target.value='';if(editingId){alert('Сначала сохрани или отмени редактирование текущей заявки.');screenshotQueue=[];return}processNextScreenshot()});$('cancelBtn').onclick=()=>{resetForm();if(screenshotQueue.length)processNextScreenshot();else $('ocrStatus').textContent='Обработка очереди скриншотов отменена.'};
+let screenshotInProgress=false;
+function processNextScreenshot(){
+  if(!screenshotQueue.length){
+    screenshotInProgress=false;
+    $('ocrStatus').textContent='Все выбранные скриншоты обработаны.';
+    return;
+  }
+  screenshotInProgress=true;
+  const file=screenshotQueue.shift();
+  $('ocrStatus').textContent=`Осталось скриншотов в очереди: ${screenshotQueue.length+1}. Обрабатываю: ${file.name}`;
+  recognizeScreenshot(file).then(()=>{
+    if(screenshotQueue.length){
+      $('ocrStatus').textContent+='\\nПосле сохранения этой заявки автоматически откроется следующий скриншот.';
+    }
+  }).catch(()=>{
+    $('ocrStatus').textContent=`Не удалось обработать ${file.name}. Скриншот пропущен.`;
+    processNextScreenshot();
+  });
+}
+$('screenshotInput').addEventListener('change',e=>{
+  const files=Array.from(e.target.files||[]);
+  if(!files.length)return;
+  if(editingId){alert('Сначала сохрани или отмени редактирование текущей заявки.');e.target.value='';return}
+  screenshotQueue=files;
+  e.target.value='';
+  processNextScreenshot();
+});
+$('cancelBtn').onclick=()=>{
+  resetForm();
+  if(screenshotQueue.length)processNextScreenshot();
+  else{
+    screenshotInProgress=false;
+    $('ocrStatus').textContent='Обработка очереди скриншотов отменена.';
+  }
+};
 $('prevPage').onclick=()=>{if(currentPage>1){currentPage--;render();}};
 $('nextPage').onclick=()=>{const pages=Math.max(1,Math.ceil(filtered().length/PAGE_SIZE));if(currentPage<pages){currentPage++;render();}};
 $('todayFilter').onclick=()=>{const t=today();$('dateFrom').value=t;$('dateTo').value=t;render();};$('dateFrom').onchange=()=>{currentPage=1;if($('dateTo').value&&$('dateFrom').value>$('dateTo').value){alert('Начальная дата не может быть позже конечной.');$('dateFrom').value='';}render()};$('dateTo').onchange=()=>{currentPage=1;if($('dateFrom').value&&$('dateTo').value<$('dateFrom').value){alert('Конечная дата не может быть раньше начальной.');$('dateTo').value='';}render()};$('clearDates').onclick=()=>{$('dateFrom').value='';$('dateTo').value='';currentPage=1;render()};
